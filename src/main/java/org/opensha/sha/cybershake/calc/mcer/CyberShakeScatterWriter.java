@@ -56,9 +56,9 @@ import com.google.common.io.Files;
 import scratch.UCERF3.analysis.FaultBasedMapGen;
 
 /**
- * Produced the original CyberShake <b>Study 15.4</b> maps and grid files that the UGMS web tool uses, with the ASCE 7-16
- * MCER formula. Kept so that they can be reproduced; {@link CyberShakeMCErGridWriter} builds the probabilistic and
- * deterministic grid files of Study 15.4 and later studies.
+ * Produced the original CyberShake <b>Study 15.4</b> maps and seven grid files (probabilistic, deterministic, deterministic
+ * lower limit, MCER, BSE-2E, BSE-1E and SLE), with the ASCE 7-16 MCER formula. Kept so that they can be reproduced;
+ * {@link CyberShakeMCErGridWriter} makes only the probabilistic and deterministic files, for Study 15.4 and Study 22.12.
  */
 public class CyberShakeScatterWriter {
 	

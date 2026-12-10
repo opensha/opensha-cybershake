@@ -42,16 +42,22 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 
 /**
- * Builds the CyberShake grid files that the UGMS web tool reads, for one study: 15.4, 22.12 LF or 22.12 HF. The study is
- * a required argument and names the output folder, e.g. {@code cs_study_22_12_lf}.
+ * Builds the CyberShake probabilistic and deterministic MCER grid files for one study: 15.4, 22.12 LF or 22.12 HF. The
+ * study is a required argument and names the output folder, e.g. {@code cs_study_22_12_lf}, which gets:
  *
- * <p>At each CyberShake site it calculates the RotD100 probabilistic (risk-targeted) and deterministic (84th percentile)
- * ground motions from the study's hazard curves and peak amplitudes, then interpolates each to a 0.002 degree grid with
- * GMT. The two are written to separate files, {@code mcer_prob_spectrum_0.002.bin} and
- * {@code mcer_det_spectrum_0.002.bin}, with the site values ({@code .xyz}), maps and an index page. The deterministic lower
- * limit isn't included: for ASCE 7-22 it comes from the USGS web service.</p>
+ * <ul>
+ * <li>{@code mcer_prob_spectrum_0.002.bin}: RotD100 probabilistic (risk-targeted) ground motions, from the study's hazard
+ * curves. Written first, after a few minutes.</li>
+ * <li>{@code mcer_det_spectrum_0.002.bin}: RotD100 deterministic (84th percentile) ground motions, from its peak
+ * amplitudes. Takes about a day for Study 22.12. Has no deterministic lower limit applied.</li>
+ * <li>{@code prob_2s.xyz}, {@code det_2s.xyz}, and so on: the values at the CyberShake sites, which GMT interpolates to
+ * the 0.002 degree grids above.</li>
+ * <li>A map ({@code .png}) of each {@code .xyz} file, and an index page.</li>
+ * </ul>
  *
- * <p>The probabilistic file is written first, after a few minutes. The deterministic one takes about a day for Study 22.12.</p>
+ * <p>These are two of the seven grid files that {@link CyberShakeScatterWriter} makes for Study 15.4. The other five
+ * ({@code mcer_det_lower}, {@code mcer}, {@code bse_2e}, {@code bse_1e} and {@code sle}) aren't made here. The ASCE 7-16
+ * calculator of the UGMS web tool uses those, so this doesn't replace the original Study 15.4 folder.</p>
  *
  * <p>Needs the {@code gmt} command, and the SCEC map server for the maps. The peak amplitudes are slow to query, so give
  * {@code --amps-cache-dir} to be able to resume.</p>

@@ -44,7 +44,7 @@ public class UGMS_WebToolCalcTest {
 		new BinaryHazardCurveWriter(tmp.newFile(SpectraType.MCER_PROB.getFileName(spacing))).writeCurves(grid);
 		File depthFile = tmp.newFile("depth.bin");
 		UGMS_WebToolCalc calc = new UGMS_WebToolCalc(new DefaultParser().parse(UGMS_WebToolCalc.createOptions(),
-				new String[] {"--cs-data-dir", tmp.getRoot().getPath(), "--cs-spacing", spacing+"", "--vel-model-id", "5",
+				new String[] {"--cs-data-dir", tmp.getRoot().getPath(), "--cs-spacing", spacing+"", "--vel-model-id", "13",
 						"--z10-file", depthFile.getPath(), "--z25-file", depthFile.getPath(),
 						"--latitude", "0.002", "--longitude", "0.002", "--class", "D",
 						"--output-dir", tmp.newFolder("out").getPath()}));

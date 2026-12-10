@@ -54,6 +54,7 @@ import org.opensha.commons.util.DataUtils;
 import org.opensha.commons.util.MarkdownUtils;
 import org.opensha.commons.util.MarkdownUtils.TableBuilder;
 import org.opensha.sha.calc.mcer.MCErCalcUtils;
+import org.opensha.sha.cybershake.constants.CyberShakeStudy;
 import org.opensha.sha.cybershake.util.MarkdownToPDF;
 import org.opensha.sha.faultSurface.FaultSection;
 import org.opensha.sha.faultSurface.FaultTrace;
@@ -228,6 +229,9 @@ public class UGMS_GridReport {
 	private final File outputDir;
 	private final JsonObject config;
 	private final boolean asce7_16, vs30Map;
+	private final CyberShakeStudy study;
+	/** e.g. "CyberShake 22.12 LF" */
+	private final String csName;
 	/** options this tool's data supports, and the one the tool implements */
 	private final int[] options;
 	private final int toolOption;
@@ -248,6 +252,8 @@ public class UGMS_GridReport {
 		spacing = config.get("spacing_deg").getAsDouble();
 		// runs from before the standard was recorded are ASCE 7-22
 		asce7_16 = config.has("standard") && config.get("standard").getAsString().equals("ASCE7-16");
+		study = UGMS_GridCalc.configStudy(config);
+		csName = "CyberShake "+study.getName().replace("Study ", "");
 		vs30Map = config.get("vs30").getAsString().equals(UGMS_GridCalc.VS30_MAP);
 		options = asce7_16 ? OPTIONS_7_16 : OPTIONS_7_22;
 		toolOption = asce7_16 ? 3 : 2;
@@ -566,7 +572,7 @@ public class UGMS_GridReport {
 	String pdfName() {
 		String vs30 = vs30Map ? (asce7_16 ? "wills2015" : "thompson2022")
 				: new DecimalFormat("0.##").format(config.get("vs30").getAsDouble());
-		return "mcer_report_"+(asce7_16 ? "asce7-16" : "asce7-22")+"_vs30-"+vs30+"_"
+		return "mcer_report_"+(asce7_16 ? "asce7-16" : "asce7-22")+"_"+study.getDirName().replace("study_", "cs")+"_vs30-"+vs30+"_"
 				+ new DecimalFormat("0.####").format(spacing)+"deg.pdf";
 	}
 
@@ -607,8 +613,8 @@ public class UGMS_GridReport {
 		List<String> weights = new ArrayList<>();
 		for (double t : periods)
 			weights.add((float)CyberShakeWeightProvider.calcCyberShakeWeight(t)+"");
-		String tool = asce7_16 ? "`Legacy_ASCE7_16_UGMS_WebToolCalc` (ASCE 7-16 with CyberShake 15.4)"
-				: "`UGMS_WebToolCalc` (ASCE 7-22 with CyberShake 15.4)";
+		String tool = asce7_16 ? "`Legacy_ASCE7_16_UGMS_WebToolCalc` (ASCE 7-16 with "+csName+")"
+				: "`UGMS_WebToolCalc` (ASCE 7-22 with "+csName+")";
 		String failedText;
 		if (numFailed == 0) {
 			failedText = "Every coordinate completed.";
@@ -621,7 +627,7 @@ public class UGMS_GridReport {
 		}
 
 		List<String> lines = new ArrayList<>();
-		lines.add("# MCE<sub>R</sub> controlling terms: CyberShake 15.4 with "+caseName());
+		lines.add("# MCE<sub>R</sub> controlling terms: "+csName+" with "+caseName());
 		lines.add("");
 		lines.add(author+", "+LocalDate.now().format(DateTimeFormatter.ofPattern("MMMM d, yyyy")));
 		lines.add("");
@@ -707,11 +713,11 @@ public class UGMS_GridReport {
 		TableBuilder table = MarkdownUtils.tableBuilder();
 		table.addLine("Term", "Meaning", "Source");
 		table.addLine("Prob_CS", "CyberShake risk-targeted probabilistic",
-				"CyberShake 15.4 grid (0.002&deg;), as used by the tool");
-		table.addLine("Det_CS", "CyberShake 84th-percentile deterministic", "CyberShake 15.4 deterministic grid (0.002&deg;)"
+				csName+" grid (0.002&deg;), as used by the tool");
+		table.addLine("Det_CS", "CyberShake 84th-percentile deterministic", csName+" deterministic grid (0.002&deg;)"
 				+ (asce7_16 ? ", as used by the tool" : ""));
 		if (asce7_16) {
-			table.addLine("Det_LL", "Deterministic lower limit", "CyberShake 15.4 lower-limit grid (0.002&deg;), as used by "
+			table.addLine("Det_LL", "Deterministic lower limit", csName+" lower-limit grid (0.002&deg;), as used by "
 					+ "the tool");
 			table.addLine("MCER_GMPE", "GMPE-side MCE<sub>R</sub>", "The tool's precomputed UCERF3 GMPE MCER grid ("
 					+ (vs30Map ? "Wills 2015 Vs30" : "class BC")+", 0.01&deg;); its ingredients are not stored");
@@ -1144,6 +1150,9 @@ public class UGMS_GridReport {
 					"--spacing", config.get("spacing_deg").getAsString(), "--vs30", config.get("vs30").getAsString(),
 					"--threads", config.get("threads").getAsString()));
 		}
+		// runs from before the study was an option used 15.4, which isn't the ASCE 7-22 default
+		if (!args.contains("--study"))
+			args.addAll(List.of("--study", study.name()));
 		String jar = "build/libs/opensha-cybershake-all.jar";
 		String pkg = UGMS_GridCalc.class.getPackageName();
 		List<String> calc = new ArrayList<>(List.of("java -Xmx12G -Djava.awt.headless=true -cp "+jar+" \\",

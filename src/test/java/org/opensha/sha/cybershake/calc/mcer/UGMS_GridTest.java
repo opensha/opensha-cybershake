@@ -7,6 +7,9 @@ import java.util.List;
 import org.junit.Test;
 import org.opensha.commons.geo.Location;
 import org.opensha.sha.cybershake.calc.mcer.UGMS_GridReport.Term;
+import org.opensha.sha.cybershake.constants.CyberShakeStudy;
+
+import com.google.gson.JsonObject;
 
 /**
  * Checks the grid layout and the controlling-term rule used by {@link UGMS_GridCalc} and {@link UGMS_GridReport}.
@@ -20,6 +23,21 @@ public class UGMS_GridTest {
 		assertEquals(773, locs.size());
 		assertTrue(locs.contains(new Location(34.05, -118.25)));
 		assertFalse("outside the region", locs.contains(new Location(34.9, -117.1)));
+	}
+
+	@Test
+	public void testStudy() {
+		assertEquals(CyberShakeStudy.STUDY_22_12_LF, UGMS_GridCalc.parseStudy(null, false));
+		assertEquals(CyberShakeStudy.STUDY_15_4, UGMS_GridCalc.parseStudy(null, true));
+		assertEquals(CyberShakeStudy.STUDY_15_4, UGMS_GridCalc.parseStudy("STUDY_15_4", false));
+		assertThrows("ASCE 7-16 must stay on 15.4", IllegalArgumentException.class,
+				() -> UGMS_GridCalc.parseStudy("STUDY_22_12_LF", true));
+		assertEquals(CyberShakeStudy.STUDY_22_12_HF, UGMS_GridCalc.parseStudy("STUDY_22_12_HF", false));
+		assertThrows(IllegalArgumentException.class, () -> UGMS_GridCalc.parseStudy("STUDY_24_8", false));
+		JsonObject config = new JsonObject();
+		assertEquals("older runs are 15.4", CyberShakeStudy.STUDY_15_4, UGMS_GridCalc.configStudy(config));
+		config.addProperty("study", "STUDY_22_12_LF");
+		assertEquals(CyberShakeStudy.STUDY_22_12_LF, UGMS_GridCalc.configStudy(config));
 	}
 
 	@Test

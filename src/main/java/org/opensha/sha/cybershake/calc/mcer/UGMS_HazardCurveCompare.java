@@ -266,9 +266,8 @@ public class UGMS_HazardCurveCompare {
 		lines.add("");
 		lines.add("This report compares hazard curves from two models at "+siteNames.size()+" sites, for "
 				+PERIODS.length+" spectral periods from "+(float)PERIODS[0]+" to "+(float)PERIODS[PERIODS.length-1]
-				+ " s. The UGMS tool builds a second MCER spectrum from CyberShake's RotD100 risk-targeted values, "
-				+ "with the deterministic terms taken from the USGS ASCE 7-22 service, and merges it with the USGS "
-				+ "MCER: at each period it keeps the USGS value unless CyberShake's is higher, and then takes a "
+				+ " s. The UGMS tool uses CyberShake's RotD100 risk-targeted values as a second MCER spectrum, with no "
+				+ "deterministic cap, and merges it with the USGS MCER: at each period it keeps the USGS value unless CyberShake's is higher, and then takes a "
 				+ "log-space weighted average whose CyberShake weight is listed below the ratio table. The ratios "
 				+ "here compare RotD50 curves, so they show where CyberShake is likely to raise the MCER rather "
 				+ "than deciding it.");

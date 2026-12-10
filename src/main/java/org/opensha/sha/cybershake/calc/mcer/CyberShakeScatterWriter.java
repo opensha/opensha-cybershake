@@ -377,8 +377,9 @@ public class CyberShakeScatterWriter {
 		
 		File grdFile = new File(tempDir, "interpolated.grd");
 		
+		// no search radius (-S): it only sets the starting guess, and GMT 6 can loop forever with it
 		runGMT("gmt surface "+inputScatterFile.getAbsolutePath()+" -G"+grdFile.getAbsolutePath()+" -I"+(float)spacing+"= "
-				+regionStr+" -S\"1.0 \" -T0.0i0.1b -: -h0");
+				+regionStr+" -T0.0i0.1b -: -h0");
 		File interpTextFile = new File(tempDir, "interpolated.txt");
 		runGMT("gmt grd2xyz "+grdFile.getAbsolutePath()+" > "+interpTextFile.getAbsolutePath());
 		ArbDiscrGeoDataSet data = ArbDiscrGeoDataSet.loadXYZFile(interpTextFile.getAbsolutePath(), false);

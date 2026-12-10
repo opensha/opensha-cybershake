@@ -45,9 +45,10 @@ import com.google.gson.JsonParser;
  * <p>
  * Each coordinate runs in this JVM, so the CyberShake grid files are read once. Per coordinate it saves the tool's
  * metadata.xml, the raw USGS reply and its own ingredients rows under coordinates/&lt;lat&gt;_&lt;lon&gt;/. Rerunning
- * resumes: coordinates with ingredients rows are skipped, and a saved USGS reply is reused instead of a new query.
- * Each coordinate is checked: the per-side MCER formula and the merge applied to the ingredients must reproduce the
- * tool's own CyberShake, GMPE and final MCERs. ASCE 7-16 keeps only the GMPE-side MCER on its precomputed grids, so
+ * resumes: coordinates with current ingredients rows are skipped (rows from when the ASCE 7-22 tool still capped
+ * Prob_CS are recomputed), and a saved USGS reply is reused instead of a new query.
+ * Each coordinate is checked: each side's MCER formula (CyberShake's is Prob_CS alone) and the merge, applied to the
+ * ingredients, must reproduce the tool's own CyberShake, GMPE and final MCERs. ASCE 7-16 keeps only the GMPE-side MCER on its precomputed grids, so
  * its GMPE ingredients are NaN, and only the merge is checked (see the CyberShake note in calcCoordinate).
  * <p>
  * Example, from the UGMS-opensha-backend directory:
@@ -145,9 +146,16 @@ public class UGMS_GridCalc {
 			// a file cut short (run killed while writing it) or in an older format is recomputed
 			if (csv.getNumRows() == CS_PERIODS.length+1 && csv.getLine(0).equals(List.of(INGREDIENT_HEADER))) {
 				List<List<String>> rows = new ArrayList<>();
-				for (int r=1; r<csv.getNumRows(); r++)
-					rows.add(csv.getLine(r));
-				return rows;
+				boolean current = true;
+				for (int r=1; r<csv.getNumRows(); r++) {
+					List<String> row = csv.getLine(r);
+					rows.add(row);
+					// ASCE 7-22 rows saved before the tool's MCER_CS became Prob_CS hold the old capped value
+					current &= asce7_16 || Math.abs(Double.parseDouble(row.get(List.of(INGREDIENT_HEADER).indexOf("prob_cs")))
+							- Double.parseDouble(row.get(List.of(INGREDIENT_HEADER).indexOf("tool_mcer_cs")))) < TOL;
+				}
+				if (current)
+					return rows;
 			}
 		}
 		Preconditions.checkState(dir.exists() || dir.mkdirs(), "Couldn't create %s", dir);
@@ -176,7 +184,7 @@ public class UGMS_GridCalc {
 			// the tool's formulas, applied to the ingredients, must give the tool's own MCERs. ASCE 7-16 reads its
 			// CyberShake MCER from its own precomputed grid, which differs from the formula applied to the ingredient
 			// grids (mostly <0.5%, up to ~11% where Det controls); UGMS_GridReport reports that difference instead
-			Preconditions.checkState(asce7_16 || Math.abs(MCErCalcUtils.calcMCER(dg, pc, ll) - toolCS) < TOL
+			Preconditions.checkState(asce7_16 || Math.abs(pc - toolCS) < TOL
 					&& Math.abs(MCErCalcUtils.calcMCER(dg, pg, ll) - toolGMPE) < TOL,
 					"Ingredients don't reproduce the tool's MCERs at %s, %s s", loc, t);
 			Preconditions.checkState(Math.abs(MCERDataProductsCalc.calcFinalMCER(toolCS, toolGMPE, t) - toolFinal) < TOL,

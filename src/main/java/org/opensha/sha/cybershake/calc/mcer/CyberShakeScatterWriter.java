@@ -55,6 +55,11 @@ import com.google.common.io.Files;
 
 import scratch.UCERF3.analysis.FaultBasedMapGen;
 
+/**
+ * Produced the original CyberShake <b>Study 15.4</b> maps and grid files that the UGMS web tool uses, with the ASCE 7-16
+ * MCER formula. Kept so that they can be reproduced; {@link CyberShakeMCErGridWriter} builds the probabilistic and
+ * deterministic grid files of Study 15.4 and later studies.
+ */
 public class CyberShakeScatterWriter {
 	
 	public static final double bse2e_level = ReturnPeriodUtils.calcExceedanceProb(0.05, 50d, 1d);
@@ -319,7 +324,7 @@ public class CyberShakeScatterWriter {
 	}
 	private static final boolean log_plot = true;
 	
-	private static File writePlot(GeoDataSet scatter, Region region, double period, File outputDir, String prefix, String title, boolean replot)
+	static File writePlot(GeoDataSet scatter, Region region, double period, File outputDir, String prefix, String title, boolean replot)
 			throws IOException, GMT_MapException {
 		ArbDiscrGeoDataSet.writeXYZFile(scatter, new File(outputDir, prefix+".xyz"));
 		File pngFile = new File(outputDir, prefix+".png");
@@ -353,7 +358,7 @@ public class CyberShakeScatterWriter {
 		return pngFile;
 	}
 	
-	private static GeoDataSet interpolate(GeoDataSet scatter, Region region, double spacing) throws IOException {
+	static GeoDataSet interpolate(GeoDataSet scatter, Region region, double spacing) throws IOException {
 		File tempDir = Files.createTempDir();
 		
 		double minLat = region.getMinLat();
@@ -413,7 +418,7 @@ public class CyberShakeScatterWriter {
 			System.out.println(line);
 	}
 	
-	private static void loadSpecta(Map<Location, DiscretizedFunc> spectrumMap, GeoDataSet data, double period) {
+	static void loadSpecta(Map<Location, DiscretizedFunc> spectrumMap, GeoDataSet data, double period) {
 		if (spectrumMap.isEmpty()) {
 			for (Location loc : data.getLocationList())
 				spectrumMap.put(loc, new ArbitrarilyDiscretizedFunc());

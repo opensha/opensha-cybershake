@@ -72,12 +72,12 @@ import scratch.UCERF3.enumTreeBranches.FaultModels;
  * candidate formulas, and the final MCER after the {@link UGMS_WebToolCalc} merge
  * ({@link MCERDataProductsCalc#calcFinalMCER(double, double, double)}):
  * <pre>
- * option 1 (current ASCE 7-22 tool)  MCER_CS   = min[Prob_CS, max(Det_GMPE, Det_LL)]
- * option 2                           MCER_CS   = Prob_CS
+ * option 1                           MCER_CS   = min[Prob_CS, max(Det_GMPE, Det_LL)]
+ * option 2 (current ASCE 7-22 tool)  MCER_CS   = Prob_CS
  * option 3                           MCER_CS   = min[Prob_CS, max(Det_CS, Det_LL)]
  * GMPE side (all options)            MCER_GMPE = min[Prob_GMPE, max(Det_GMPE, Det_LL)]
  * </pre>
- * Each period gets one page section with all six maps. The report is only written if option 1 reproduces the tool's
+ * Each period gets one page section with all six maps. The report is only written if option 2 reproduces the tool's
  * own CyberShake, GMPE and final MCERs at every coordinate.
  * <p>
  * A run of the ASCE 7-16 tool ({@link Legacy_ASCE7_16_UGMS_WebToolCalc}, run_config.json standard ASCE7-16) has only
@@ -250,7 +250,7 @@ public class UGMS_GridReport {
 		asce7_16 = config.has("standard") && config.get("standard").getAsString().equals("ASCE7-16");
 		vs30Map = config.get("vs30").getAsString().equals(UGMS_GridCalc.VS30_MAP);
 		options = asce7_16 ? OPTIONS_7_16 : OPTIONS_7_22;
-		toolOption = asce7_16 ? 3 : 1;
+		toolOption = asce7_16 ? 3 : 2;
 		region = new Region(UGMS_GridCalc.REGION_BORDER, BorderType.MERCATOR_LINEAR);
 		CSVFile<String> csv = CSVFile.readFile(new File(outputDir, "ingredients.csv"), true);
 		Preconditions.checkState(csv.getLine(0).equals(List.of(UGMS_GridCalc.INGREDIENT_HEADER)),
@@ -313,7 +313,8 @@ public class UGMS_GridReport {
 			}
 		}
 		Preconditions.checkState((asce7_16 || diffs[0] < TOL) && diffs[1] < TOL && diffs[2] < TOL,
-				"Option %s doesn't reproduce the tool's MCERs (max differences CS %s, GMPE %s, final %s)",
+				"Option %s doesn't reproduce the tool's MCERs (max differences CS %s, GMPE %s, final %s); if the grid run "
+				+ "predates the current tool, rerun UGMS_GridCalc",
 				toolOption, diffs[0], diffs[1], diffs[2]);
 		return diffs;
 	}
@@ -741,9 +742,10 @@ public class UGMS_GridReport {
 					+ "is not shown. Option 1 of the ASCE 7-22 reports needs Det_GMPE and is not available here. The two "
 					+ "candidate formulas for the CyberShake side are:");
 		} else {
-			lines.add("Each side's MCE<sub>R</sub> is the smaller of its probabilistic spectrum and the larger of a "
-					+ "deterministic spectrum and the lower limit (`MCErCalcUtils.calcMCER`). The GMPE side is the same "
-					+ "in every case, and the three candidate formulas for the CyberShake side are:");
+			lines.add("The GMPE-side MCE<sub>R</sub> is the smaller of its probabilistic spectrum and the larger of its "
+					+ "deterministic spectrum and the lower limit (`MCErCalcUtils.calcMCER`), the same in every case. The "
+					+ "ASCE 7-22 tool uses CyberShake's probabilistic spectrum alone for the CyberShake side (option 2). "
+					+ "The three candidate formulas for the CyberShake side are:");
 		}
 		lines.add("");
 		table = MarkdownUtils.tableBuilder();
@@ -754,8 +756,8 @@ public class UGMS_GridReport {
 			table.addLine("Option 3 (current ASCE 7-16 tool)", "`MCER_CS = min[Prob_CS, max(Det_CS, Det_LL)]`");
 		} else {
 			table.addLine("GMPE side (every option)", "`MCER_GMPE = min[Prob_GMPE, max(Det_GMPE, Det_LL)]`");
-			table.addLine("Option 1 (current ASCE 7-22 tool)", "`MCER_CS = min[Prob_CS, max(Det_GMPE, Det_LL)]`");
-			table.addLine("Option 2", "`MCER_CS = Prob_CS`");
+			table.addLine("Option 1", "`MCER_CS = min[Prob_CS, max(Det_GMPE, Det_LL)]`");
+			table.addLine("Option 2 (current ASCE 7-22 tool)", "`MCER_CS = Prob_CS`");
 			table.addLine("Option 3", "`MCER_CS = min[Prob_CS, max(Det_CS, Det_LL)]`");
 		}
 		lines.addAll(table.build());
@@ -979,12 +981,12 @@ public class UGMS_GridReport {
 			table.addLine("Final MCE<sub>R</sub> from the merge rule vs. the tool's final MCE<sub>R</sub>",
 					String.format("%.1e g", diffs[2]));
 		} else {
-			lines.add("Option 1 is the formula `UGMS_WebToolCalc` implements, so evaluating it from the ingredients must "
+			lines.add("Option 2 is the formula `UGMS_WebToolCalc` implements, so evaluating it from the ingredients must "
 					+ "reproduce the tool's own values at full precision. The report is only built if all three checks "
 					+ "pass at every coordinate and period (tolerance "+TOL+" g):");
 			lines.add("");
 			table = MarkdownUtils.tableBuilder();
-			table.addLine("Check (option 1, all coordinates and periods)", "Max. difference (g)");
+			table.addLine("Check (option 2, all coordinates and periods)", "Max. difference (g)");
 			table.addLine("MCER_CS from the ingredients vs. the tool's CyberShake MCE<sub>R</sub>", String.format("%.1e", diffs[0]));
 			table.addLine("MCER_GMPE from the ingredients vs. the tool's GMPE MCE<sub>R</sub>", String.format("%.1e", diffs[1]));
 			table.addLine("Final MCE<sub>R</sub> from the merge rule vs. the tool's final MCE<sub>R</sub>",
@@ -1097,7 +1099,8 @@ public class UGMS_GridReport {
 	}
 
 	/**
-	 * One coordinate at the first period where the tool's capped MCER_CS still raised the final value, written out
+	 * One coordinate at the first period where the tool's MCER_CS raised the final value, written out. For ASCE 7-16
+	 * it is one where the deterministic term caps MCER_CS.
 	 */
 	private List<String> workedExample() {
 		double t = UGMS_GridCalc.CS_PERIODS[0];
@@ -1105,18 +1108,19 @@ public class UGMS_GridReport {
 		for (Point p : at(t)) {
 			// a clear margin so the rounded arithmetic reads correctly, and for ASCE 7-16 a tool MCER_CS close to
 			// the formula
-			if (!p.raised[o] || p.csTerm[o] != Term.DET || p.cs[o] < 1.02*p.gmpe || asce7_16 && formulaDiff(p) >= 0.005)
+			if (!p.raised[o] || p.csTerm[o] != (asce7_16 ? Term.DET : Term.PROB) || p.cs[o] < 1.02*p.gmpe || asce7_16 && formulaDiff(p) >= 0.005)
 				continue;
 			double w = CyberShakeWeightProvider.calcCyberShakeWeight(t);
 			String loc = String.format("%.2f&deg;N, %.2f&deg;W", p.loc.getLatitude(), -p.loc.getLongitude());
-			String det = csTerms(o).get(1);
+			String csTerm = csTerms(o).get(p.csTerm[o].ordinal());
 			String gmpe = asce7_16 ? "MCER_GMPE = "+g(p.gmpe)+" (the tool's GMPE grid)"
 					: "MCER_GMPE = "+GMPE_TERMS.get(p.gmpeTerm.ordinal())+" "+g(p.gmpe);
-			return List.of("Example, "+loc+", T = "+tStr(t)+" s, option "+o+": Prob_CS "+g(p.probCS)+" is above "+det+" "
-					+ g(o == 3 ? p.detCS : p.detGMPE)+", so MCER_CS is capped at "
-					+ (asce7_16 ? g(p.cs3Formula)+" (the tool's MCER grid gives "+g(p.cs[o])+")" : g(p.cs[o]))+". "+gmpe+". "
+			return List.of("Example, "+loc+", T = "+tStr(t)+" s, option "+o+": "
+					+ (asce7_16 ? "Prob_CS "+g(p.probCS)+" is above Det_CS "+g(p.detCS)+", so MCER_CS is capped at "
+							+ g(p.cs3Formula)+" (the tool's MCER grid gives "+g(p.cs[o])+")" : "MCER_CS = Prob_CS "+g(p.cs[o]))
+					+ ". "+gmpe+". "
 					+ g(p.cs[o])+" > "+g(p.gmpe)+", so CS raised: Final = "+g(p.cs[o])+"<sup>"+(float)w+"</sup> × "
-					+ g(p.gmpe)+"<sup>"+(float)(1-w)+"</sup> = "+g(p.fin[o])+". It is counted in row 1 under "+det
+					+ g(p.gmpe)+"<sup>"+(float)(1-w)+"</sup> = "+g(p.fin[o])+". It is counted in row 1 under "+csTerm
 					+ (asce7_16 ? "." : " and in row 3 under "+GMPE_TERMS.get(p.gmpeTerm.ordinal()).replace("_GMPE", "")+"."),
 					"");
 		}

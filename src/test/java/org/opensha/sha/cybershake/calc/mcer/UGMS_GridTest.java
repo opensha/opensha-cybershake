@@ -35,6 +35,19 @@ public class UGMS_GridTest {
 	}
 
 	@Test
+	public void testASCE7_22Point() {
+		// lat, lon, period, vs30, prob_cs, det_cs, det_ll_cs, prob/det GMPE, det_ll, tool CS, GMPE, final
+		List<String> row = List.of("34.65", "-118.65", "2.0", "721.59", "0.9", "0.8", "0.3", "0.4", "0.35", "true",
+				"0.3", "0.9", "0.35", "0.42");
+		UGMS_GridReport.Point p = new UGMS_GridReport.Point(row, false);
+		assertEquals("option 1 caps Prob_CS with Det_GMPE", 0.35, p.cs[1], 0d);
+		assertEquals("option 2 is the tool's own MCER_CS", p.toolCS, p.cs[2], 0d);
+		assertEquals("the GMPE side keeps its cap", p.toolGMPE, p.gmpe, 0d);
+		assertTrue(p.raised[2]);
+		assertFalse(p.raised[1]);
+	}
+
+	@Test
 	public void testASCE7_16Point() {
 		// lat, lon, period, vs30, prob_cs, det_cs, det_ll_cs, prob/det GMPE (none), det_ll, tool CS, GMPE, final
 		List<String> row = List.of("34.05", "-118.25", "2.0", "351.9", "0.57", "1.02", "0.76", "NaN", "NaN", "false",

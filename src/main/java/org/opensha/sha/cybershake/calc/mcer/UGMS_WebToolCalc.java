@@ -34,6 +34,7 @@ import org.opensha.commons.data.function.ArbitrarilyDiscretizedFunc;
 import org.opensha.commons.data.function.DiscretizedFunc;
 import org.opensha.commons.data.siteData.SiteData;
 import org.opensha.commons.data.siteData.impl.CVM4i26BasinDepth;
+import org.opensha.commons.data.siteData.impl.CVM4i26_M01_TaperBasinDepth;
 import org.opensha.commons.data.siteData.impl.CVM_CCAi6BasinDepth;
 import org.opensha.commons.data.siteData.impl.ThompsonVs30_2022;
 import org.opensha.commons.geo.Location;
@@ -74,8 +75,8 @@ import com.google.common.collect.Table;
 /**
  * Backend calculator for the SCEC UGMS web tool using the <b>ASCE 7-22</b> standard through the
  * <a href="https://earthquake.usgs.gov/ws/building-codes/asce7-22">USGS ASCE 7-22 web service</a>.
- * It currently uses <b>CyberShake Study 15.4</b> data and will transition to <b>CyberShake Study 22.12</b>
- * (Phase 2 of the UGMS update).
+ * It is meant for <b>CyberShake Study 22.12 LF</b> data ({@code --vel-model-id 13}), and also runs with Study 15.4
+ * ({@code --vel-model-id 5}). Queries of the CyberShake database, rather than grid files, only support Study 15.4.
  *
  * <p>Each side's MCER is calculated separately, then the two are merged:</p>
  * <ul>
@@ -96,9 +97,7 @@ import com.google.common.collect.Table;
  * bounding classes and interpolating log-log in Vs30. The "Default" class MCER is the per-period envelope of
  * the MCERs of classes C, CD and D, which matches the service's own Default result.</p>
  *
- * <p>The Z1.0/Z2.5 lookups support only velocity models 5 and 10 (Study 15.4) and will need extending for
- * Study 22.12. The ASCE 7-16 version, which must stay on CyberShake 15.4, is
- * {@link Legacy_ASCE7_16_UGMS_WebToolCalc}.</p>
+ * <p>The ASCE 7-16 version, which must stay on CyberShake 15.4, is {@link Legacy_ASCE7_16_UGMS_WebToolCalc}.</p>
  */
 public class UGMS_WebToolCalc {
 
@@ -507,6 +506,15 @@ public class UGMS_WebToolCalc {
 				} else {
 					z10Prov = new CVM_CCAi6BasinDepth(SiteData.TYPE_DEPTH_TO_1_0);
 					z25Prov = new CVM_CCAi6BasinDepth(SiteData.TYPE_DEPTH_TO_2_5);
+				}
+				break;
+			case 13:
+				if (fileBased) {
+					z10Prov = new CVM4i26_M01_TaperBasinDepth(SiteData.TYPE_DEPTH_TO_1_0, z10File);
+					z25Prov = new CVM4i26_M01_TaperBasinDepth(SiteData.TYPE_DEPTH_TO_2_5, z25File);
+				} else {
+					z10Prov = new CVM4i26_M01_TaperBasinDepth(SiteData.TYPE_DEPTH_TO_1_0);
+					z25Prov = new CVM4i26_M01_TaperBasinDepth(SiteData.TYPE_DEPTH_TO_2_5);
 				}
 				break;
 
@@ -1379,11 +1387,11 @@ public class UGMS_WebToolCalc {
 			
 //			String argStr = "--site-name LADT";
 //			String argStr = "--site-id 20";
-			argStr += " --cs-data-dir "+new File(dataDir, "cs_study_15_4");
+			argStr += " --cs-data-dir "+new File(dataDir, "cs_study_22_12_lf");
 			argStr += " --cs-spacing 0.002";
-			argStr += " --vel-model-id 5";
-			argStr += " --z10-file "+new File(siteDataDir, "CVM4i26_depth_1.0.bin");
-			argStr += " --z25-file "+new File(siteDataDir, "CVM4i26_depth_2.5.bin");
+			argStr += " --vel-model-id 13";
+			argStr += " --z10-file "+new File(siteDataDir, "CVM4i26_M01_Taper_depth_1.0.bin");
+			argStr += " --z25-file "+new File(siteDataDir, "CVM4i26_M01_Taper_depth_2.5.bin");
 //			argStr += " --vs30 260";
 			argStr += " --class D";
 			argStr += " --thompson-file "+new File(siteDataDir, "thompson_2022_vs30.flt");

@@ -40,7 +40,8 @@ import com.itextpdf.text.PageSize;
 
 /**
  * Plots USGS NSHM 2018 hazard curves (the model under ASCE 7-22, from {@link USGS_NSHM_HazardClient}) against
- * CyberShake Study 15.4 RotD50 and RotD100 curves at a few sites, for periods of 2 s and longer.
+ * CyberShake RotD50 and RotD100 curves (Study 22.12 LF, or another given by --study) at a few sites, for periods of 2 s
+ * and longer.
  *
  * <p>Each site's ASCE 7-22 class is the class nearest its Thompson 2022 Vs30
  * ({@link UGMS_WebToolCalc#getThompsonVs30}), and USGS is queried at that class's Vs30. USGS annual rates are
@@ -52,7 +53,7 @@ public class UGMS_HazardCurveCompare {
 
 	/**
 	 * Default sites, picked (2026-11-21) from a survey of s348, PAS, P24, s351, USC, LADT, SMCA, WNGC, STNI and s552
-	 * (Thompson 2022 classes B to DE) as the ones where CyberShake is above, below and crossing USGS
+	 * (Thompson 2022 classes B to DE) as the ones where CyberShake 15.4 is above, below and crossing USGS
 	 */
 	static final String DEFAULT_SITES = "s348,s351,USC,STNI";
 	static final double[] PERIODS = {2d, 3d, 4d, 5d, 7.5, 10d};
@@ -116,6 +117,8 @@ public class UGMS_HazardCurveCompare {
 	private static Options createOptions() {
 		Options ops = new Options();
 		ops.addOption(Option.builder().longOpt("output-dir").hasArg().required().desc("Output directory").get());
+		ops.addOption(Option.builder().longOpt("study").hasArg()
+				.desc("CyberShake study: STUDY_22_12_LF (default), STUDY_22_12_HF or STUDY_15_4").get());
 		ops.addOption(Option.builder().longOpt("sites").hasArg()
 				.desc("Comma-separated CyberShake site short names. Default: "+DEFAULT_SITES).get());
 		ops.addOption(Option.builder().longOpt("thompson-file").hasArg()
@@ -128,9 +131,11 @@ public class UGMS_HazardCurveCompare {
 	public static void main(String[] args) throws Exception {
 		Options options = createOptions();
 		CommandLine cmd;
+		CyberShakeStudy study;
 		try {
 			cmd = new DefaultParser().parse(options, args);
-		} catch (ParseException e) {
+			study = UGMS_GridCalc.parseStudy(cmd.getOptionValue("study"), false);
+		} catch (ParseException | IllegalArgumentException e) {
 			System.err.println(e.getMessage());
 			new HelpFormatter().printHelp(UGMS_HazardCurveCompare.class.getSimpleName(), options, true);
 			System.exit(2);
@@ -140,9 +145,10 @@ public class UGMS_HazardCurveCompare {
 		List<String> siteNames = List.of(cmd.getOptionValue("sites", DEFAULT_SITES).split(","));
 		Preconditions.checkState(outputDir.exists() || outputDir.mkdirs(), "Couldn't create %s", outputDir);
 
-		CyberShakeStudy study = CyberShakeStudy.STUDY_15_4;
 		int datasetID = study.getDatasetIDs()[0];
-		List<CybershakeRun> runs = study.runFetcher().fetch();
+		// some 22.12 HF sites also have a newer run with only RotD50 curves
+		List<CybershakeRun> runs = study.runFetcher().hasHazardCurves(study.getDatasetIDs(),
+				CybershakeIM.getSA(CyberShakeComponent.RotD100, PERIODS[0]).getID()).fetch();
 		SiteInfo2DB sites2db = new SiteInfo2DB(study.getDB());
 		HazardCurve2DB curves2db = new HazardCurve2DB(study.getDB());
 		USGS_NSHM_HazardClient usgs = new USGS_NSHM_HazardClient();
@@ -276,8 +282,10 @@ public class UGMS_HazardCurveCompare {
 				+ "Each site uses the ASCE 7-22 site class whose Vs30 is nearest the site's Thompson 2022 Vs30, and "
 				+ "USGS is queried at that class's Vs30. Its curves are RotD50, and its annual rates are converted to "
 				+ "1-year probabilities (P = 1 - e<sup>-rate</sup>) to share the CyberShake axis.");
-		lines.add("* **"+csName+"** (blue): "+study.getDescription()+". RotD50 (solid) and RotD100 (dashed). "
-				+ "Basin and site effects come from the 3D velocity model rather than a Vs30 term, so the site "
+		lines.add("* **"+csName+"** (blue): "+study.getDescription().replaceAll("\\.$", "")+". RotD50 (solid) and RotD100 (dashed). "
+				+ (study == CyberShakeStudy.STUDY_22_12_HF ? "Basin effects come from the 3D velocity model, and the ground "
+						+ "motions are adjusted to the study's own Vs30 at each site, so the site "
+						: "Basin and site effects come from the 3D velocity model rather than a Vs30 term, so the site ")
 				+ "class affects only the USGS curve.");
 		lines.add("* **2% in 50 years** (gray dotted): a 1-year probability of "+(float)PROB_2_IN_50+" (about "
 				+ Math.round(-1d/Math.log(1d - PROB_2_IN_50))+"-year return period), the common reference hazard "

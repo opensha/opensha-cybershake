@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -29,6 +30,7 @@ import org.opensha.sha.calc.hazardMap.BinaryHazardCurveReader;
 import org.opensha.sha.calc.mcer.MCErCalcUtils;
 import org.opensha.sha.cybershake.calc.mcer.UGMS_WebToolCalc.SpectraSource;
 import org.opensha.sha.cybershake.calc.mcer.UGMS_WebToolCalc.SpectraType;
+import org.opensha.sha.cybershake.constants.CyberShakeStudy;
 
 import com.google.common.base.Preconditions;
 import com.google.gson.GsonBuilder;
@@ -37,10 +39,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * Runs the ASCE 7-22 + CyberShake 15.4 UGMS calculation ({@link UGMS_WebToolCalc}), or with --asce7-16 the legacy
- * ASCE 7-16 one ({@link Legacy_ASCE7_16_UGMS_WebToolCalc}), at every multiple of a query spacing inside the v18.4
- * web-tool region, and writes the spectral ingredients at the CyberShake periods to ingredients.csv for
- * {@link UGMS_GridReport}. Vs30 is one value for every coordinate, or with --vs30 map the tool's own Vs30 map at each
+ * Runs the ASCE 7-22 UGMS calculation ({@link UGMS_WebToolCalc}), or with --asce7-16 the legacy ASCE 7-16 one
+ * ({@link Legacy_ASCE7_16_UGMS_WebToolCalc}), at every multiple of a query spacing inside the v18.4 web-tool region, and
+ * writes the spectral ingredients at the CyberShake periods to ingredients.csv for {@link UGMS_GridReport}. ASCE 7-22
+ * uses CyberShake 22.12 LF unless --study STUDY_22_12_HF or STUDY_15_4 is given; ASCE 7-16 always uses 15.4.
+ * Vs30 is one value for every coordinate, or with --vs30 map the tool's own Vs30 map at each
  * coordinate (Thompson 2022 for ASCE 7-22, Wills 2015 for ASCE 7-16).
  * <p>
  * Each coordinate runs in this JVM, so the CyberShake grid files are read once. Per coordinate it saves the tool's
@@ -73,20 +76,25 @@ public class UGMS_GridCalc {
 
 	private static final double CS_SPACING = 0.002;
 	private static final double GMPE_SPACING = 0.01; // ASCE 7-16 GMPE grids in data/gmpe
-	private static final int VEL_MODEL_ID = 5; // CVM-S4.26, CyberShake 15.4
+	/** studies whose grid files and basin depths are set up, and the prefix of their basin depth files in site_params */
+	private static final Map<CyberShakeStudy, String> BASIN_PREFIXES = Map.of(CyberShakeStudy.STUDY_15_4, "CVM4i26",
+			CyberShakeStudy.STUDY_22_12_LF, "CVM4i26_M01_Taper", CyberShakeStudy.STUDY_22_12_HF, "CVM4i26_M01_Taper");
 	private static final double TOL = 1e-9;
 
 	private final File dataDir;
 	private final File outputDir;
 	private final Double vs30; // null: the tool's Vs30 map
 	private final boolean asce7_16;
+	private final CyberShakeStudy study;
 	private final GriddedSpectrumInterpolator detInterp; // ASCE 7-22 only
 
-	private UGMS_GridCalc(File dataDir, File outputDir, Double vs30, boolean asce7_16) throws Exception {
+	private UGMS_GridCalc(File dataDir, File outputDir, Double vs30, boolean asce7_16, CyberShakeStudy study)
+			throws Exception {
 		this.dataDir = dataDir;
 		this.outputDir = outputDir;
 		this.vs30 = vs30;
 		this.asce7_16 = asce7_16;
+		this.study = study;
 		Preconditions.checkArgument(vs30 == null || vs30 > 0, "--vs30 must be positive or %s, got %s", VS30_MAP, vs30);
 		if (asce7_16) {
 			detInterp = null;
@@ -101,7 +109,28 @@ public class UGMS_GridCalc {
 	}
 
 	private File csDataDir() {
-		return new File(dataDir, "cs_study_15_4");
+		return new File(dataDir, "cs_"+study.getDirName());
+	}
+
+	/**
+	 * @param name --study value, or null for the default: 22.12 LF for ASCE 7-22 and 15.4 for ASCE 7-16
+	 * @throws IllegalArgumentException if the study isn't supported (for ASCE 7-16, which must stay on 15.4, any other)
+	 */
+	static CyberShakeStudy parseStudy(String name, boolean asce7_16) {
+		if (name == null)
+			return asce7_16 ? CyberShakeStudy.STUDY_15_4 : CyberShakeStudy.STUDY_22_12_LF;
+		for (CyberShakeStudy study : BASIN_PREFIXES.keySet())
+			if (study.name().equals(name) && (!asce7_16 || study == CyberShakeStudy.STUDY_15_4))
+				return study;
+		throw new IllegalArgumentException("--study must be "+CyberShakeStudy.STUDY_15_4.name()
+				+ (asce7_16 ? " for ASCE 7-16" : ", "+CyberShakeStudy.STUDY_22_12_LF.name()+" or "+CyberShakeStudy.STUDY_22_12_HF.name())+", got "+name);
+	}
+
+	/**
+	 * The study in a run_config.json; runs from before it was recorded are 15.4
+	 */
+	static CyberShakeStudy configStudy(JsonObject config) {
+		return config.has("study") ? CyberShakeStudy.valueOf(config.get("study").getAsString()) : CyberShakeStudy.STUDY_15_4;
 	}
 
 	/**
@@ -162,9 +191,9 @@ public class UGMS_GridCalc {
 		File siteDataDir = new File(dataDir, "site_params");
 		List<String> toolArgs = new ArrayList<>(List.of(
 				"--cs-data-dir", csDataDir().getAbsolutePath(), "--cs-spacing", (float)CS_SPACING+"",
-				"--vel-model-id", VEL_MODEL_ID+"",
-				"--z10-file", new File(siteDataDir, "CVM4i26_depth_1.0.bin").getAbsolutePath(),
-				"--z25-file", new File(siteDataDir, "CVM4i26_depth_2.5.bin").getAbsolutePath(),
+				"--vel-model-id", study.getVelocityModelID()+"",
+				"--z10-file", new File(siteDataDir, BASIN_PREFIXES.get(study)+"_depth_1.0.bin").getAbsolutePath(),
+				"--z25-file", new File(siteDataDir, BASIN_PREFIXES.get(study)+"_depth_2.5.bin").getAbsolutePath(),
 				"--latitude", loc.getLatitude()+"", "--longitude", loc.getLongitude()+"",
 				"--output-dir", dir.getAbsolutePath()));
 		if (vs30 != null)
@@ -298,13 +327,16 @@ public class UGMS_GridCalc {
 	private static Options createOptions() {
 		Options ops = new Options();
 		ops.addOption(Option.builder().longOpt("data-dir").hasArg().required()
-				.desc("UGMS-opensha-backend data directory (cs_study_15_4/ and site_params/)").get());
+				.desc("UGMS-opensha-backend data directory (the study's grids, e.g. cs_study_22_12_lf/, and site_params/)").get());
 		ops.addOption(Option.builder().longOpt("output-dir").hasArg().required().desc("Output directory").get());
 		ops.addOption(Option.builder().longOpt("spacing").hasArg()
 				.desc("Query spacing in degrees: every multiple inside the region is run (default 0.05)").get());
 		ops.addOption(Option.builder().longOpt("vs30").hasArg()
 				.desc("Vs30 (m/s) for every coordinate, or '"+VS30_MAP+"' for the tool's Vs30 map at each coordinate "
 						+ "(Thompson 2022 for ASCE 7-22, Wills 2015 for ASCE 7-16; default 760)").get());
+		ops.addOption(Option.builder().longOpt("study").hasArg()
+				.desc("CyberShake study: STUDY_22_12_LF (default), STUDY_22_12_HF or STUDY_15_4 "
+						+ "(the default and only one for ASCE 7-16)").get());
 		ops.addOption(Option.builder().longOpt("asce7-16")
 				.desc("Run the legacy ASCE 7-16 calculator (Legacy_ASCE7_16_UGMS_WebToolCalc) instead of ASCE 7-22").get());
 		ops.addOption(Option.builder().longOpt("threads").hasArg()
@@ -318,9 +350,11 @@ public class UGMS_GridCalc {
 	public static void main(String[] args) throws Exception {
 		Options options = createOptions();
 		CommandLine cmd;
+		CyberShakeStudy study;
 		try {
 			cmd = new DefaultParser().parse(options, args);
-		} catch (ParseException e) {
+			study = parseStudy(cmd.getOptionValue("study"), cmd.hasOption("asce7-16"));
+		} catch (ParseException | IllegalArgumentException e) {
 			System.err.println(e.getMessage());
 			new HelpFormatter().printHelp(UGMS_GridCalc.class.getSimpleName(), options, true);
 			System.exit(2);
@@ -347,26 +381,27 @@ public class UGMS_GridCalc {
 					locs.add(loc);
 			}
 		}
-		System.out.println(locs.size()+" coordinates, "+standard+", spacing "+spacing+" deg, Vs30 "+vs30Arg+", "
+		System.out.println(locs.size()+" coordinates, "+standard+", "+study.getName()+", spacing "+spacing+" deg, Vs30 "+vs30Arg+", "
 				+threads+" threads");
 
-		// saved coordinates are reused, so an existing output directory must have been run with the same grid, Vs30
-		// and standard (runs from before the standard was recorded are ASCE 7-22)
+		// saved coordinates are reused, so an existing output directory must have been run with the same grid, Vs30,
+		// standard (runs from before it was recorded are ASCE 7-22) and CyberShake study
 		File configFile = new File(outputDir, "run_config.json");
 		if (configFile.exists()) {
 			JsonObject prev = JsonParser.parseString(Files.readString(configFile.toPath())).getAsJsonObject();
 			String prevStandard = prev.has("standard") ? prev.get("standard").getAsString() : "ASCE7-22";
 			String prevVs30 = prev.get("vs30").getAsString();
 			if (prev.get("spacing_deg").getAsDouble() != spacing || !prevStandard.equals(standard)
-					|| !(prevVs30.equals(vs30Arg) || vs30 != null && prevVs30.matches("[0-9.]+")
+					|| configStudy(prev) != study || !(prevVs30.equals(vs30Arg) || vs30 != null && prevVs30.matches("[0-9.]+")
 							&& Double.parseDouble(prevVs30) == vs30)) {
-				System.err.println(outputDir+" was run with "+prevStandard+" --spacing "+prev.get("spacing_deg")
-						+" --vs30 "+prevVs30+"; use a new --output-dir for "+standard+" --spacing "+spacing+" --vs30 "+vs30Arg);
+				System.err.println(outputDir+" was run with "+prevStandard+" --study "+configStudy(prev).name()+" --spacing "+prev.get("spacing_deg")
+						+" --vs30 "+prevVs30+"; use a new --output-dir for "+standard+" --study "+study.name()+" --spacing "+spacing+" --vs30 "+vs30Arg);
 				System.exit(2);
 			}
 		}
 		JsonObject config = new JsonObject();
 		config.addProperty("standard", standard);
+		config.addProperty("study", study.name());
 		config.addProperty("spacing_deg", spacing);
 		if (vs30 == null)
 			config.addProperty("vs30", VS30_MAP);
@@ -393,7 +428,7 @@ public class UGMS_GridCalc {
 		Files.writeString(configFile.toPath(),
 				new GsonBuilder().setPrettyPrinting().create().toJson(config));
 
-		new UGMS_GridCalc(dataDir, outputDir, vs30, asce7_16).run(locs, threads);
+		new UGMS_GridCalc(dataDir, outputDir, vs30, asce7_16, study).run(locs, threads);
 		System.exit(0);
 	}
 }

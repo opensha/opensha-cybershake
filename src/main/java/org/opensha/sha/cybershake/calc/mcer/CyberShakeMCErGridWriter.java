@@ -2,6 +2,7 @@ package org.opensha.sha.cybershake.calc.mcer;
 
 import java.io.File;
 import java.io.IOException;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -28,6 +29,7 @@ import org.opensha.commons.util.MarkdownUtils.TableBuilder;
 import org.opensha.sha.calc.hazardMap.BinaryHazardCurveWriter;
 import org.opensha.sha.calc.mcer.AbstractMCErProbabilisticCalc;
 import org.opensha.sha.cybershake.constants.CyberShakeStudy;
+import org.opensha.sha.cybershake.calc.RuptureProbabilityModifier;
 import org.opensha.sha.cybershake.db.CachedPeakAmplitudesFromDB;
 import org.opensha.sha.cybershake.db.CybershakeIM;
 import org.opensha.sha.cybershake.db.CybershakeIM.CyberShakeComponent;
@@ -36,10 +38,15 @@ import org.opensha.sha.cybershake.db.CybershakeSite;
 import org.opensha.sha.cybershake.db.CybershakeSiteInfo2DB;
 import org.opensha.sha.cybershake.db.DBAccess;
 import org.opensha.sha.cybershake.db.HazardCurve2DB;
+import org.opensha.sha.cybershake.db.Runs2DB;
+import org.opensha.sha.cybershake.db.SiteInfo2DB;
 import org.opensha.sha.earthquake.ERF;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.HashBasedTable;
+import com.google.common.collect.Table;
+import com.google.common.primitives.Doubles;
 
 /**
  * Builds the CyberShake probabilistic and deterministic MCER grid files for one study: 15.4, 22.12 LF or 22.12 HF. The
@@ -49,7 +56,7 @@ import com.google.common.base.Preconditions;
  * <li>{@code mcer_prob_spectrum_0.002.bin}: RotD100 probabilistic (risk-targeted) ground motions, from the study's hazard
  * curves. Written first, after a few minutes.</li>
  * <li>{@code mcer_det_spectrum_0.002.bin}: RotD100 deterministic (84th percentile) ground motions, from its peak
- * amplitudes. Takes about a day for Study 22.12. Has no deterministic lower limit applied.</li>
+ * amplitudes. Takes an hour or more for Study 22.12. Has no deterministic lower limit applied.</li>
  * <li>{@code prob_2s.xyz}, {@code det_2s.xyz}, and so on: the values at the CyberShake sites, which GMT interpolates to
  * the 0.002 degree grids above.</li>
  * <li>A map ({@code .png}) of each {@code .xyz} file, and an index page.</li>
@@ -59,8 +66,7 @@ import com.google.common.base.Preconditions;
  * ({@code mcer_det_lower}, {@code mcer}, {@code bse_2e}, {@code bse_1e} and {@code sle}) aren't made here. The ASCE 7-16
  * calculator of the UGMS web tool uses those, so this doesn't replace the original Study 15.4 folder.</p>
  *
- * <p>Needs the {@code gmt} command, and the SCEC map server for the maps. The peak amplitudes are slow to query, so give
- * {@code --amps-cache-dir} to be able to resume.</p>
+ * <p>Needs the {@code gmt} command, and the SCEC map server for the maps.</p>
  */
 public class CyberShakeMCErGridWriter {
 
@@ -172,19 +178,100 @@ public class CyberShakeMCErGridWriter {
 
 	/**
 	 * Calculates the deterministic values at the sites used by {@link #calcProb(List)}
-	 * @param ampsCacheDir where peak amplitudes are saved so that a rerun can resume, or null
 	 */
-	void calcDet(File ampsCacheDir) throws SQLException {
+	void calcDet() throws SQLException {
 		ERF erf = study.getERF();
 		CyberShakeMCErDeterministicCalc detCalc = new CyberShakeMCErDeterministicCalc(
-				new CachedPeakAmplitudesFromDB(study.getDB(), ampsCacheDir, erf), erf, COMPONENT);
+				new LargestRupAmps(erf), erf, COMPONENT);
 		int count = 0;
-		// one site at a time: a site's first query is slow, and its other periods are then quick
 		for (Map.Entry<CybershakeRun, Location> entry : runLocs.entrySet()) {
 			int runID = entry.getKey().getRunID();
 			System.out.println("Deterministic site "+(++count)+"/"+runLocs.size()+", run "+runID);
 			for (double period : PERIODS)
 				set(det, period, entry.getValue(), detCalc.calc(runID, getIM(period)).getVal());
+		}
+	}
+
+	/**
+	 * Gets only the peak amplitudes that {@link CyberShakeMCErDeterministicCalc} uses, those of each source's largest
+	 * magnitude, for all periods at once. They're about 6% of the total in Study 22.12, and getting all of them takes about
+	 * 15 times as long.
+	 */
+	private class LargestRupAmps extends CachedPeakAmplitudesFromDB {
+
+		private final ERF erf;
+		private final RuptureProbabilityModifier probMod;
+		private final SiteInfo2DB sites2db;
+		private final Runs2DB runs2db;
+		private int loadedRunID = -1;
+		/** amplitudes of the loaded run by IM type ID */
+		private Map<Integer, double[][][]> amps;
+
+		LargestRupAmps(ERF erf) {
+			super(study.getDB(), null, erf);
+			this.erf = erf;
+			probMod = CyberShakeMCErDeterministicCalc.getProbMod(erf);
+			sites2db = new SiteInfo2DB(study.getDB());
+			runs2db = new Runs2DB(study.getDB());
+		}
+
+		@Override
+		public double[][][] getAllIM_Values(int runID, CybershakeIM im) throws SQLException {
+			if (runID != loadedRunID) {
+				amps = load(runID);
+				loadedRunID = runID;
+			}
+			return amps.get(im.getID());
+		}
+
+		private Map<Integer, double[][][]> load(int runID) throws SQLException {
+			Map<Integer, double[][][]> ret = new HashMap<>();
+			for (double period : PERIODS)
+				ret.put(getIM(period).getID(), new double[erf.getNumSources()][][]);
+			String imIDs = Joiner.on(",").join(ret.keySet());
+
+			CybershakeRun run = runs2db.getRun(runID);
+			for (int sourceID : sites2db.getSrcIdsForSite(run.getSiteID(), run.getERFID())) {
+				List<Integer> rupIDs = getLargestRups(sourceID,
+						sites2db.getRupIdsForSite(run.getSiteID(), run.getERFID(), sourceID));
+				// the primary key starts with run, source and rupture, but the database otherwise picks a slower index
+				ResultSet rs = dbaccess.selectData("SELECT IM_Type_ID,Rupture_ID,IM_Value FROM "+TABLE_NAME
+						+" FORCE INDEX (PRIMARY) WHERE Run_ID="+runID+" AND Source_ID="+sourceID
+						+" AND Rupture_ID IN ("+Joiner.on(",").join(rupIDs)+") AND IM_Type_ID IN ("+imIDs+")");
+				Table<Integer, Integer, List<Double>> vals = HashBasedTable.create();
+				while (rs.next()) {
+					int imID = rs.getInt(1), rupID = rs.getInt(2);
+					if (!vals.contains(imID, rupID))
+						vals.put(imID, rupID, new ArrayList<>());
+					vals.get(imID, rupID).add(rs.getDouble(3));
+				}
+				rs.close();
+				for (int imID : ret.keySet()) {
+					double[][] rupVals = new double[erf.getNumRuptures(sourceID)][];
+					for (int rupID : rupIDs) {
+						Preconditions.checkState(vals.contains(imID, rupID),
+								"No amplitudes for run %s, IM %s, source %s, rupture %s", runID, imID, sourceID, rupID);
+						rupVals[rupID] = Doubles.toArray(vals.get(imID, rupID));
+					}
+					ret.get(imID)[sourceID] = rupVals;
+				}
+			}
+			return ret;
+		}
+
+		/**
+		 * Those of the given ruptures that {@link CyberShakeMCErDeterministicCalc} would use
+		 */
+		private List<Integer> getLargestRups(int sourceID, List<Integer> siteRupIDs) {
+			List<Integer> rupIDs = CyberShakeMCErDeterministicCalc.getRupIDsForDeterm(erf, sourceID, probMod);
+			rupIDs.retainAll(siteRupIDs);
+			Preconditions.checkState(!rupIDs.isEmpty(), "No ruptures for source %s", sourceID);
+			double maxMag = 0d;
+			for (int rupID : rupIDs)
+				maxMag = Math.max(maxMag, erf.getRupture(sourceID, rupID).getMag());
+			double minMag = maxMag - CyberShakeMCErDeterministicCalc.mag_range;
+			rupIDs.removeIf(rupID -> erf.getRupture(sourceID, rupID).getMag() < minMag);
+			return rupIDs;
 		}
 	}
 
@@ -260,8 +347,6 @@ public class CyberShakeMCErGridWriter {
 		ops.addRequiredOption("s", "study", true, "CyberShake study: "+Joiner.on(", ").join(STUDIES));
 		ops.addRequiredOption("o", "output-dir", true,
 				"Folder in which the study's grid folder is created, e.g. the UGMS-opensha-backend data folder");
-		ops.addOption("a", "amps-cache-dir", true,
-				"Folder where peak amplitudes are saved (about 10 GB for a 22.12 study), so that a rerun can resume");
 		return ops;
 	}
 
@@ -282,16 +367,11 @@ public class CyberShakeMCErGridWriter {
 			checkGMT();
 			File dir = getGridDir(new File(cmd.getOptionValue("output-dir")), study);
 			Preconditions.checkState(dir.isDirectory() || dir.mkdirs(), "Couldn't create %s", dir);
-			File ampsCacheDir = null;
-			if (cmd.hasOption("amps-cache-dir")) {
-				ampsCacheDir = new File(cmd.getOptionValue("amps-cache-dir"));
-				Preconditions.checkState(ampsCacheDir.isDirectory() || ampsCacheDir.mkdirs(), "Couldn't create %s", ampsCacheDir);
-			}
 
 			CyberShakeMCErGridWriter writer = new CyberShakeMCErGridWriter(study);
 			writer.calcProb(writer.fetchRuns());
 			writer.writeGrid(writer.prob, "prob", new File(dir, PROB_FILE));
-			writer.calcDet(ampsCacheDir);
+			writer.calcDet();
 			writer.writeGrid(writer.det, "det", new File(dir, DET_FILE));
 			writer.writeReport(dir);
 		} catch (Throwable e) {

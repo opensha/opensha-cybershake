@@ -77,14 +77,14 @@ import com.google.common.collect.Table;
  * It currently uses <b>CyberShake Study 15.4</b> data and will transition to <b>CyberShake Study 22.12</b>
  * (Phase 2 of the UGMS update).
  *
- * <p>Each side has three components: the probabilistic risk-targeted spectrum, the deterministic
- * 84th-percentile spectrum and the deterministic lower limit (DLL).</p>
+ * <p>Each side's MCER is calculated separately, then the two are merged:</p>
  * <ul>
- * <li><b>GMPE side:</b> all three come from the USGS service ({@link USGS_ASCE7_22_Client}).</li>
- * <li><b>CyberShake side:</b> only the RotD100 probabilistic spectrum comes from CyberShake, read from
- * precomputed grid files ({@code --cs-data-dir}) or queried from the database. The 84th-percentile and
- * DLL spectra are copied from the GMPE side.</li>
- * <li><b>Each side's MCER:</b> min(probabilistic, max(84th, DLL)) at each period.</li>
+ * <li><b>GMPE side:</b> MCER = min(probabilistic, max(84th, DLL)) at each period, where the probabilistic
+ * risk-targeted spectrum, the deterministic 84th-percentile spectrum and the deterministic lower limit (DLL) all
+ * come from the USGS service ({@link USGS_ASCE7_22_Client}).</li>
+ * <li><b>CyberShake side:</b> MCER = CyberShake's RotD100 probabilistic risk-targeted spectrum, read from
+ * precomputed grid files ({@code --cs-data-dir}) or queried from the database. No deterministic cap or DLL is
+ * applied to it.</li>
  * <li><b>Merge:</b> the two MCER spectra are merged with the existing
  * {@link MCERDataProductsCalc#calcFinalMCER(DiscretizedFunc, DiscretizedFunc)} (GMPE unless CyberShake is
  * higher, then a period-dependent log-space weighting).</li>
@@ -636,12 +636,9 @@ public class UGMS_WebToolCalc {
 	
 	private DiscretizedFunc calcCyberShake(SpectraType type) {
 		switch (type) {
-		case MCER_DET:
-		case MCER_DET_LOWER:
-			// ASCE 7-22: CyberShake supplies only the probabilistic spectrum, the deterministic parts come from USGS
-			return getCalcSpectrum(type, SpectraSource.GMPE).deepClone();
 		case MCER:
-			return calcMCER(SpectraSource.CYBERSHAKE);
+			// probabilistic only: no deterministic cap or DLL on the CyberShake side
+			return getCalcSpectrum(SpectraType.MCER_PROB, SpectraSource.CYBERSHAKE).deepClone();
 		case MCER_PROB:
 			break;
 		default:
@@ -681,13 +678,8 @@ public class UGMS_WebToolCalc {
 		return spectrum;
 	}
 	
-	private DiscretizedFunc calcMCER(SpectraSource source) {
-		return calcMCER(getCalcSpectrum(SpectraType.MCER_PROB, source), getCalcSpectrum(SpectraType.MCER_DET, source),
-				getCalcSpectrum(SpectraType.MCER_DET_LOWER, source));
-	}
-	
 	/**
-	 * MCER for one side: min(probabilistic, max(84th percentile, DLL)) at each period with a probabilistic value
+	 * GMPE-side MCER: min(probabilistic, max(84th percentile, DLL)) at each period with a probabilistic value
 	 */
 	static DiscretizedFunc calcMCER(DiscretizedFunc prob, DiscretizedFunc det, DiscretizedFunc detLower) {
 		DiscretizedFunc mcer = new ArbitrarilyDiscretizedFunc();
@@ -711,7 +703,9 @@ public class UGMS_WebToolCalc {
 			return calcDefaultMCER(probs, dets, detLowers);
 		}
 		if (type == SpectraType.MCER)
-			return calcMCER(SpectraSource.GMPE);
+			return calcMCER(getCalcSpectrum(SpectraType.MCER_PROB, SpectraSource.GMPE),
+					getCalcSpectrum(SpectraType.MCER_DET, SpectraSource.GMPE),
+					getCalcSpectrum(SpectraType.MCER_DET_LOWER, SpectraSource.GMPE));
 		List<DiscretizedFunc> spectra = new ArrayList<>();
 		for (String siteClass : siteClassNames)
 			spectra.add(getUSGSSpectrum(siteClass, type));
@@ -720,8 +714,7 @@ public class UGMS_WebToolCalc {
 
 	/**
 	 * Default class MCER: each class's MCER, then the per-period maximum, as ASCE 7-22 and the USGS service define it.
-	 * Taking the envelope of each ingredient first can overstate it when different classes control P and Det. The
-	 * CyberShake side can keep the enveloped 84th and DLL because its probabilistic spectrum does not depend on class.
+	 * Taking the envelope of each ingredient first can overstate it when different classes control P and Det.
 	 * @param probs, dets, detLowers per-class probabilistic, 84th-percentile and DLL spectra, in the same class order
 	 */
 	static DiscretizedFunc calcDefaultMCER(List<DiscretizedFunc> probs, List<DiscretizedFunc> dets,

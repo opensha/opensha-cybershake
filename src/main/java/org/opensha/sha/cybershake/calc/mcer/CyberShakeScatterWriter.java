@@ -55,6 +55,11 @@ import com.google.common.io.Files;
 
 import scratch.UCERF3.analysis.FaultBasedMapGen;
 
+/**
+ * Produced the original CyberShake <b>Study 15.4</b> maps and seven grid files (probabilistic, deterministic, deterministic
+ * lower limit, MCER, BSE-2E, BSE-1E and SLE), with the ASCE 7-16 MCER formula. Kept so that they can be reproduced;
+ * {@link CyberShakeMCErGridWriter} makes only the probabilistic and deterministic files, for Study 15.4 and Study 22.12.
+ */
 public class CyberShakeScatterWriter {
 	
 	public static final double bse2e_level = ReturnPeriodUtils.calcExceedanceProb(0.05, 50d, 1d);
@@ -319,7 +324,7 @@ public class CyberShakeScatterWriter {
 	}
 	private static final boolean log_plot = true;
 	
-	private static File writePlot(GeoDataSet scatter, Region region, double period, File outputDir, String prefix, String title, boolean replot)
+	static File writePlot(GeoDataSet scatter, Region region, double period, File outputDir, String prefix, String title, boolean replot)
 			throws IOException, GMT_MapException {
 		ArbDiscrGeoDataSet.writeXYZFile(scatter, new File(outputDir, prefix+".xyz"));
 		File pngFile = new File(outputDir, prefix+".png");
@@ -353,7 +358,7 @@ public class CyberShakeScatterWriter {
 		return pngFile;
 	}
 	
-	private static GeoDataSet interpolate(GeoDataSet scatter, Region region, double spacing) throws IOException {
+	static GeoDataSet interpolate(GeoDataSet scatter, Region region, double spacing) throws IOException {
 		File tempDir = Files.createTempDir();
 		
 		double minLat = region.getMinLat();
@@ -372,8 +377,9 @@ public class CyberShakeScatterWriter {
 		
 		File grdFile = new File(tempDir, "interpolated.grd");
 		
+		// no search radius (-S): it only sets the starting guess, and GMT 6 can loop forever with it
 		runGMT("gmt surface "+inputScatterFile.getAbsolutePath()+" -G"+grdFile.getAbsolutePath()+" -I"+(float)spacing+"= "
-				+regionStr+" -S\"1.0 \" -T0.0i0.1b -: -h0");
+				+regionStr+" -T0.0i0.1b -: -h0");
 		File interpTextFile = new File(tempDir, "interpolated.txt");
 		runGMT("gmt grd2xyz "+grdFile.getAbsolutePath()+" > "+interpTextFile.getAbsolutePath());
 		ArbDiscrGeoDataSet data = ArbDiscrGeoDataSet.loadXYZFile(interpTextFile.getAbsolutePath(), false);
@@ -413,7 +419,7 @@ public class CyberShakeScatterWriter {
 			System.out.println(line);
 	}
 	
-	private static void loadSpecta(Map<Location, DiscretizedFunc> spectrumMap, GeoDataSet data, double period) {
+	static void loadSpecta(Map<Location, DiscretizedFunc> spectrumMap, GeoDataSet data, double period) {
 		if (spectrumMap.isEmpty()) {
 			for (Location loc : data.getLocationList())
 				spectrumMap.put(loc, new ArbitrarilyDiscretizedFunc());

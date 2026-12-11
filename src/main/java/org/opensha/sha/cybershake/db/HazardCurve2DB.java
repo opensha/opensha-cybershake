@@ -140,8 +140,10 @@ public class HazardCurve2DB {
 		
 		try {
 			boolean valid = rs.next();
-			if (!valid)
-				return null;
+			if (!valid) {
+				rs.close();
+				return ids;
+			}
 			while (!rs.isAfterLast()) {
 				int id = rs.getInt(1);
 				boolean skip = false;

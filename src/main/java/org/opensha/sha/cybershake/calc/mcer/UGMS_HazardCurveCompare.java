@@ -41,7 +41,7 @@ import com.itextpdf.text.PageSize;
 /**
  * Plots USGS NSHM 2018 hazard curves (the model under ASCE 7-22, from {@link USGS_NSHM_HazardClient}) against
  * CyberShake RotD50 and RotD100 curves (Study 22.12 LF, or another given by --study) at a few sites, for periods of 2 s
- * and longer.
+ * and longer. CyberShake Study 15.4, which ASCE 7-16 uses, is also plotted unless it's the given study.
  *
  * <p>Each site's ASCE 7-22 class is the class nearest its Thompson 2022 Vs30
  * ({@link UGMS_WebToolCalc#getThompsonVs30}), and USGS is queried at that class's Vs30. USGS annual rates are
@@ -59,6 +59,8 @@ public class UGMS_HazardCurveCompare {
 	static final double[] PERIODS = {2d, 3d, 4d, 5d, 7.5, 10d};
 	private static final CyberShakeComponent[] COMPONENTS = {CyberShakeComponent.RotD50, CyberShakeComponent.RotD100};
 	private static final PlotLineType[] COMPONENT_LINES = {PlotLineType.SOLID, PlotLineType.DASHED};
+	/** the given study, then Study 15.4 */
+	private static final Color[] STUDY_COLORS = {Color.BLUE, Color.RED};
 	static final double PROB_2_IN_50 = 1d - Math.pow(0.98, 1d/50d); // 1-year probability
 	static final String REPORT_PDF = "hazard_curve_comparison.pdf";
 
@@ -145,12 +147,17 @@ public class UGMS_HazardCurveCompare {
 		List<String> siteNames = List.of(cmd.getOptionValue("sites", DEFAULT_SITES).split(","));
 		Preconditions.checkState(outputDir.exists() || outputDir.mkdirs(), "Couldn't create %s", outputDir);
 
-		int datasetID = study.getDatasetIDs()[0];
-		// some 22.12 HF sites also have a newer run with only RotD50 curves
-		List<CybershakeRun> runs = study.runFetcher().hasHazardCurves(study.getDatasetIDs(),
-				CybershakeIM.getSA(CyberShakeComponent.RotD100, PERIODS[0]).getID()).fetch();
+		List<CyberShakeStudy> studies = study == CyberShakeStudy.STUDY_15_4 ? List.of(study)
+				: List.of(study, CyberShakeStudy.STUDY_15_4);
+		List<List<CybershakeRun>> studyRuns = new ArrayList<>();
+		List<HazardCurve2DB> studyCurves = new ArrayList<>();
+		for (CyberShakeStudy s : studies) {
+			// some 22.12 HF sites also have a newer run with only RotD50 curves
+			studyRuns.add(s.runFetcher().hasHazardCurves(s.getDatasetIDs(),
+					CybershakeIM.getSA(CyberShakeComponent.RotD100, PERIODS[0]).getID()).fetch());
+			studyCurves.add(new HazardCurve2DB(s.getDB()));
+		}
 		SiteInfo2DB sites2db = new SiteInfo2DB(study.getDB());
-		HazardCurve2DB curves2db = new HazardCurve2DB(study.getDB());
 		USGS_NSHM_HazardClient usgs = new USGS_NSHM_HazardClient();
 
 		TableBuilder siteTable = MarkdownUtils.tableBuilder();
@@ -172,7 +179,11 @@ public class UGMS_HazardCurveCompare {
 			for (String siteName : siteNames) {
 				CybershakeSite site = sites2db.getSiteFromDB(siteName);
 				Preconditions.checkNotNull(site, "No CyberShake site %s", siteName);
-				CybershakeRun run = runs.stream().filter(r -> r.getSiteID() == site.id).findFirst().orElse(null);
+				// the site's run in each study, or null if 15.4 has none
+				List<CybershakeRun> runs = new ArrayList<>();
+				for (List<CybershakeRun> sRuns : studyRuns)
+					runs.add(sRuns.stream().filter(r -> r.getSiteID() == site.id).findFirst().orElse(null));
+				CybershakeRun run = runs.get(0);
 				Preconditions.checkNotNull(run, "No %s run for site %s", study.getName(), siteName);
 				Location loc = site.createLocation();
 
@@ -209,18 +220,24 @@ public class UGMS_HazardCurveCompare {
 					double usgsSA = getSA_2in50(usgsCurve);
 					double[] csSAs = {Double.NaN, Double.NaN};
 
-					for (int c=0; c<COMPONENTS.length; c++) {
-						int curveID = curves2db.getHazardCurveID(run.getRunID(), datasetID,
-								CybershakeIM.getSA(COMPONENTS[c], period).getID());
-						if (curveID < 0) {
-							System.out.println("\tNo CS "+COMPONENTS[c]+" "+period+"s curve for "+siteName+", skipping");
+					for (int s=0; s<studies.size(); s++) {
+						if (runs.get(s) == null)
 							continue;
+						for (int c=0; c<COMPONENTS.length; c++) {
+							int curveID = studyCurves.get(s).getHazardCurveID(runs.get(s).getRunID(),
+									studies.get(s).getDatasetIDs()[0], CybershakeIM.getSA(COMPONENTS[c], period).getID());
+							if (curveID < 0) {
+								System.out.println("\tNo "+studies.get(s).getName()+" "+COMPONENTS[c]+" "+period
+										+"s curve for "+siteName+", skipping");
+								continue;
+							}
+							DiscretizedFunc csCurve = studyCurves.get(s).getHazardCurve(curveID);
+							csCurve.setName("CyberShake "+studies.get(s).getName()+" ("+COMPONENTS[c]+")");
+							funcs.add(csCurve);
+							if (s == 0)
+								csSAs[c] = getSA_2in50(csCurve);
+							chars.add(new PlotCurveCharacterstics(COMPONENT_LINES[c], 3f, STUDY_COLORS[s]));
 						}
-						DiscretizedFunc csCurve = curves2db.getHazardCurve(curveID);
-						csCurve.setName("CyberShake "+study.getName()+" ("+COMPONENTS[c]+")");
-						funcs.add(csCurve);
-						csSAs[c] = getSA_2in50(csCurve);
-						chars.add(new PlotCurveCharacterstics(COMPONENT_LINES[c], 3f, Color.BLUE));
 					}
 
 					ArbitrarilyDiscretizedFunc ref = new ArbitrarilyDiscretizedFunc("2% in 50 years");
@@ -251,13 +268,15 @@ public class UGMS_HazardCurveCompare {
 				plotLines.add(describeRatios(PERIODS, ratios));
 				plotLines.add("");
 				plotLines.add("Class "+siteClass+", Thompson 2022 Vs30 "+Math.round(thompsonVs30)+" m/s, CyberShake run "
-						+run.getRunID()+". Raw USGS reply: ["+siteName+"_usgs.json]("+siteName+"_usgs.json)");
+						+run.getRunID()+(runs.size() > 1 ? (runs.get(1) == null ? ", no Study 15.4 run"
+								: ", Study 15.4 run "+runs.get(1).getRunID()) : "")+". Raw USGS reply: ["+siteName+"_usgs.json]("+siteName+"_usgs.json)");
 				plotLines.add("");
 				plotLines.addAll(plotTable.finalizeLine().wrap(3, 0).build());
 				plotLines.add("");
 			}
 		} finally {
-			study.getDB().destroy();
+			for (CyberShakeStudy s : studies)
+				s.getDB().destroy();
 		}
 
 		ratioTable.initNewLine().addColumn("_CyberShake weight when higher_");
@@ -287,6 +306,9 @@ public class UGMS_HazardCurveCompare {
 						+ "motions are adjusted to the study's own Vs30 at each site, so the site "
 						: "Basin and site effects come from the 3D velocity model rather than a Vs30 term, so the site ")
 				+ "class affects only the USGS curve.");
+		if (studies.size() > 1)
+			lines.add("* **CyberShake "+CyberShakeStudy.STUDY_15_4.getName()+"** (red): the study used for ASCE 7-16, "
+					+ "for comparison. RotD50 (solid) and RotD100 (dashed). The tables below are for "+csName+" only.");
 		lines.add("* **2% in 50 years** (gray dotted): a 1-year probability of "+(float)PROB_2_IN_50+" (about "
 				+ Math.round(-1d/Math.log(1d - PROB_2_IN_50))+"-year return period), the common reference hazard "
 				+ "level used here to compare the curves. The UGMS tool's probabilistic MCER is risk-targeted, "

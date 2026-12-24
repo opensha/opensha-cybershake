@@ -34,6 +34,7 @@ import org.opensha.sha.gui.infoTools.DisaggregationPlotViewerWindow;
 import org.opensha.sha.gui.infoTools.IMT_Info;
 import org.opensha.sha.imr.AttenRelRef;
 import org.opensha.sha.imr.AttenuationRelationship;
+import org.opensha.sha.imr.ScalarIMR;
 import org.opensha.sha.imr.param.IntensityMeasureParams.SA_Param;
 
 import com.google.common.base.Preconditions;
@@ -66,7 +67,7 @@ public class DisaggCompare {
 		for (double period : periods)
 			csIMs.add(CybershakeIM.getSA(CyberShakeComponent.RotD100, period));
 		
-		AttenuationRelationship gmpe = AttenRelRef.NGAWest_2014_AVG_NOIDRISS.instance(null);
+		ScalarIMR gmpe = AttenRelRef.NGAWest_2014_AVG_NOIDRISS.instance(null);
 		gmpe.setParamDefaults();
 		gmpe.setIntensityMeasure(SA_Param.NAME);
 		HazardCurveCalculator curveCalc = new HazardCurveCalculator();
